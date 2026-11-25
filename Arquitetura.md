@@ -1,113 +1,118 @@
 # Arquitetura — RUMO
 
-## Estrutura de diretórios
+Resumo da arquitetura. O detalhe completo (tabelas, RPCs, variáveis, decisões) está no [README do repositório](https://github.com/danielfercope/rumo-app/blob/main/README.md).
+
+## Visão geral
+
+```mermaid
+flowchart LR
+    subgraph Cliente
+        APP[App Flutter<br/>Android · iOS · Web]
+    end
+
+    FB[(Firebase<br/>Auth · Crashlytics · Analytics)]
+
+    subgraph EC2["AWS EC2 · Docker Compose"]
+        CADDY[Caddy<br/>TLS · proxy · site e APK]
+        PGRST[PostgREST]
+        API[Backend FastAPI]
+        DB[(PostgreSQL 16<br/>+ PostGIS)]
+    end
+
+    CW[(CloudWatch Logs)]
+    HUB[HubSpot<br/>CRM de cada organização]
+    PUB[Fontes públicas<br/>BrasilAPI · Minha Receita · Compras.gov<br/>IBGE · Comex Stat]
+    GOO[Google<br/>Geocoding · Places]
+    MAPS[Google Maps / OpenStreetMap]
+
+    APP -- login --> FB
+    APP -- "/rest/* (tabelas e RPCs)" --> CADDY
+    APP -- "/backend/* (token, CRM, carteira,<br/>enriquecimento, diagnóstico)" --> CADDY
+    APP -- tiles --> MAPS
+    CADDY --> PGRST --> DB
+    CADDY --> API
+    API -- valida idToken --> FB
+    API -- "papel crm_sync" --> PGRST
+    API --> HUB
+    API --> PUB
+    API --> GOO
+    EC2 -. logs dos containers .-> CW
+```
+
+**Segurança:** o app nunca acessa o banco com credencial própria. Ele troca o `idToken` do Firebase por um **JWT interno** (`POST /backend/auth/exchange`), e o PostgREST usa esse JWT para aplicar **Row Level Security** no Postgres.
+
+## App (Flutter) — MVVM feature-first
+
+| Camada | Onde | Exemplos |
+|---|---|---|
+| **Model** | `features/*/models/` | `Company`, `UserProfile`, `Group`, `CrmConnection`, `PriorityResult`, `TaxDiagnosis` |
+| **View** | `*_page.dart`, `presentation/` | `RadarPage`, `LeadsPage`, `CompanyDetailsModal`, `CrmConnectionWizard` |
+| **ViewModel** | providers do Riverpod 2 (`Notifier`, `FutureProvider`) | `mapFiltersProvider`, `radarViewModelProvider`, `companiesProvider`, `priorityProvider` |
+| **Dados** | `services/`, `data/` | `CompanyRepository` (interface `ICompanyRepository`) → `CompanyService` → `ApiClient` |
 
 ```
 lib/
-├── main.dart                          # Inicialização + roteamento por authState
-│
-├── core/
-│   ├── app_config.dart                # Variáveis de ambiente (--dart-define-from-file)
-│   └── services/
-│       ├── supabase_config.dart       # Inicialização do Supabase
-│       └── analytics_service.dart     # Provider do Firebase Analytics
-│
+├── main.dart              # Firebase, roteamento por login e abas
+├── core/                  # AppConfig, ApiClient, analytics, relatório de erros do Web
 └── features/
-    ├── auth/                          # Autenticação e perfil do usuário
-    │   ├── login_page.dart
-    │   ├── register_page.dart
-    │   ├── privacy_policy_page.dart
-    │   └── providers/
-    │       ├── auth_provider.dart     # authStateProvider + AuthController
-    │       └── profile_provider.dart  # profileProvider + UserProfile model
-    │
-    ├── map/                           # Feature principal: mapa + radar de empresas
-    │   ├── radar_page.dart            # Página do mapa (GoogleMap + bottom list)
-    │   ├── models/company_model.dart
-    │   ├── providers/                 # company/location/filter providers
-    │   ├── services/                  # company_service.dart, tracking_service.dart
-    │   ├── data/company_repository.dart
-    │   └── presentation/              # radar_viewmodel, filter_modal, company_details_modal
-    │
-    ├── leads/                         # Busca textual de leads
-    │
-    └── company/                       # Cadastro de novas empresas
-        ├── add_company_modal.dart     # Multi-step modal (3 passos)
-        ├── hubspot_service.dart
-        ├── registration_service.dart  # EmpresaAqui API + geocoding + Supabase upsert
-        └── constants.dart
+    ├── auth/              # login, cadastro, perfil, política de privacidade
+    ├── groups/            # organizações, convite, membros, Mapa da Equipe, histórico
+    ├── carteira/          # conexão com o CRM e prioridade dos leads
+    ├── map/               # Radar: mapa, filtros, pinos por prioridade, detalhes
+    ├── leads/             # busca e visão Prioridades
+    ├── enrichment/        # dados públicos nos detalhes (Receita, governo, município, Google)
+    ├── diagnosis/         # oportunidade tributária
+    └── company/           # cadastro de empresa e ações no CRM
 ```
 
-## Diagrama de providers
+A navegação está na página [Navegação](Navegacao).
 
-```mermaid
-graph TD
-    AUTH[authStateProvider<br/>StreamProvider&lt;AuthState&gt;]
-    CTRL[authControllerProvider<br/>Provider&lt;AuthController&gt;]
-    PROFILE[profileProvider<br/>FutureProvider&lt;UserProfile?&gt;]
+## Backend (FastAPI)
 
-    LOC[locationProvider<br/>FutureProvider&lt;Position&gt;]
-    FILTERS[mapFiltersProvider<br/>NotifierProvider&lt;MapFilters&gt;]
-    REPO[companyRepositoryProvider<br/>Provider&lt;ICompanyRepository&gt;]
-    COMPANIES[companiesProvider<br/>FutureProvider&lt;List&lt;Company&gt;&gt;]
-
-    RADAR_VM[radarViewModelProvider<br/>NotifierProvider&lt;RadarUiState&gt;]
-    TRACKING[trackingServiceProvider<br/>Provider&lt;TrackingService&gt;]
-    ANALYTICS[analyticsProvider<br/>Provider&lt;FirebaseAnalytics&gt;]
-
-    SEARCH_Q[leadsSearchQueryProvider<br/>StateProvider&lt;LeadsSearchQuery&gt;]
-    LEADS[leadsResultsProvider<br/>FutureProvider&lt;List&lt;Company&gt;?&gt;]
-
-    HS_NOTES[hubspotNotesProvider.family<br/>FutureProvider&lt;List&lt;HubSpotNote&gt;&gt;]
-    HS_CONTACTS[hubspotContactsProvider.family<br/>FutureProvider&lt;List&lt;HubSpotContact&gt;&gt;]
-
-    LOC --> COMPANIES
-    FILTERS --> COMPANIES
-    REPO --> COMPANIES
-    COMPANIES --> RADAR_VM
-    FILTERS --> LEADS
-    REPO --> LEADS
-    SEARCH_Q --> LEADS
-    PROFILE --> TRACKING
-```
-
-## Fluxo de navegação
-
-```mermaid
-flowchart TD
-    BOOT[Boot / main.dart] --> AUTH_STATE{authStateProvider}
-    AUTH_STATE -->|session == null| LOGIN[LoginPage]
-    AUTH_STATE -->|session != null| NAV[MainNavigation]
-
-    LOGIN -->|email + senha| SIGN_IN[AuthController.signIn]
-    LOGIN -->|Google| GOOGLE[AuthController.signInWithGoogle]
-    LOGIN -->|cadastro| REGISTER[RegisterPage]
-    LOGIN -->|política de privacidade| PRIVACY[PrivacyPolicyPage]
-
-    NAV -->|Tab 0| RADAR[RadarPage]
-    NAV -->|Tab 1| LEADS[LeadsPage]
-    NAV -->|Tab 2| PROFILE_TAB[Perfil + Logout]
-
-    RADAR -->|tap marker| DETAILS[CompanyDetailsModal]
-    RADAR -->|filtros| FILTER_MODAL[FilterModal]
-    RADAR -->|+ empresa| ADD[AddCompanyModal]
-
-    ADD -->|salvar| SUPABASE[(Supabase)]
-    ADD -->|webhook| CRM[(CRM Webhook)]
-```
-
-## Banco de dados (Supabase)
-
-| Tabela | Uso |
+| Rota (`/backend/...`) | Função |
 |---|---|
-| `profiles` | Perfis de usuário (nome, departamento, nivel_acesso) |
-| `central_data` | Empresas cadastradas (CNPJ, lat/lon, dados EmpresaAqui) |
-| `tracking_equipe` | Posição atual de cada usuário (upsert por user_id) |
-| `tracking_history` | Histórico de localizações (append-only) |
+| `POST /auth/exchange` | Troca o `idToken` do Firebase pelo JWT interno |
+| `POST /company-lookup` | Dados do CNPJ (BrasilAPI) |
+| `POST /crm` | Notas e contatos no CRM da organização (ler e gravar) |
+| `GET /enriquecimento/{fonte}` | Dados públicos: `receita`, `compras`, `comex`, `municipio`, `google` (com cache) |
+| `GET /diagnostico/tributario` | Oportunidade de recuperação tributária |
+| `GET /carteira/prioridade`, `/carteira/prioridade/empresa` | Leads por prioridade e a explicação de um lead |
+| `POST /carteira/conexao/validar`, `/previa`, `/sincronizar` · `PUT`/`DELETE /carteira/conexao` | Conectar, sincronizar e desconectar o CRM (só admin) |
+| `POST /client-errors` | Erros do Flutter Web, gravados no log |
 
-## Observabilidade
+Os serviços ficam em `backend/app/services/`, com nomes que não citam o fornecedor (`CrmService`, `CompanyLookupService`, `GeocodingService`, `CrmConnector`), para trocar de provedor sem mudar o contrato. Um loop em segundo plano sincroniza a carteira de cada organização com o CRM a cada 10 minutos e recalcula a prioridade quando a carteira muda.
 
-- **CI/CD**: GitHub Actions — `flutter analyze`, `dart format --set-exit-if-changed`, `flutter test` em todo push/PR.
-- **Monitoramento**: Firebase Crashlytics (crash reports) + Firebase Analytics (eventos de navegação), inicializados em `main.dart` com captura de erros via `FlutterError.onError`, `PlatformDispatcher.instance.onError` e `runZonedGuarded`.
+## Banco de dados
 
-Documentação completa de arquitetura e padrões de código: [`CLAUDE.md`](https://github.com/danielfercope/rumo-app/blob/main/CLAUDE.md) no repositório.
+PostgreSQL + PostGIS, schema em `db/schema/001…020_*.sql`.
+
+| Grupo | Tabelas |
+|---|---|
+| Empresas (catálogo global de dados públicos) | `companies`, `company_financial_profile`, `company_contacts`, `company_crm_sync` |
+| Organização | `groups`, `group_members`, `carteira_empresas` (empresa ↔ organização, com status cliente/lead/perdido) |
+| CRM | `crm_conexoes` (token cifrado), `sincronizacoes`, `carteira_pendencias` |
+| Prioridade | `prioridade_modelos`, `carteira_prioridade` |
+| Enriquecimento e diagnóstico | `enriquecimento_cache`, `teses_tributarias` (+ `_perguntas`, `_cnaes`) |
+| Usuários e rastreamento | `profiles`, `tracking_equipe`, `tracking_history` |
+
+### Isolamento entre organizações
+
+A carteira é da organização e não existe base global. O isolamento é aplicado em três camadas:
+
+1. **Banco:** `companies` e as tabelas satélite só são legíveis se a empresa está na carteira de uma organização do usuário. As buscas e o cadastro exigem organização com CRM conectado.
+2. **Backend:** cada rota confere se o usuário é membro, se a organização tem CRM e se o CNPJ está na carteira dela.
+3. **App:** sem organização com CRM, as abas Radar e Leads nem aparecem.
+
+Testado em `db/tests/isolation_test.sql` (`make test-db`).
+
+## Qualidade e observabilidade
+
+| Item | Ferramenta |
+|---|---|
+| CI | GitHub Actions: formatação, `flutter analyze`, `flutter test` a cada push e PR |
+| Análise estática e segurança | SonarCloud (projeto `danielfercope_rumo-app`) |
+| Testes | `test/` (Flutter: modelos, providers, serviços e widgets), `backend/tests/` (pytest + respx), `db/tests/` (isolamento) |
+| Erros no app | Firebase Crashlytics (Android/iOS); no Web, `POST /backend/client-errors` |
+| Uso | Firebase Analytics (navegação entre abas) |
+| Logs do servidor | CloudWatch Logs, grupo `/rumo-app/backend`, um stream por container |
+| Infraestrutura como código | CloudFormation (`infra/aws/backend-stack.yaml`, `artifacts-stack.yaml`) |
