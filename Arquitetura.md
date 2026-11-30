@@ -56,7 +56,7 @@ lib/
 ├── core/                  # AppConfig, ApiClient, analytics, relatório de erros do Web
 └── features/
     ├── auth/              # login, cadastro, perfil, política de privacidade
-    ├── groups/            # organizações, convite, membros, Mapa da Equipe, histórico
+    ├── groups/            # organizações, convite, membros, aceite do rastreamento, Mapa da Equipe, histórico
     ├── carteira/          # conexão com o CRM e prioridade dos leads
     ├── map/               # Radar: mapa, filtros, pinos por prioridade, detalhes
     ├── leads/             # busca e visão Prioridades
@@ -84,7 +84,7 @@ Os serviços ficam em `backend/app/services/`, com nomes que não citam o fornec
 
 ## Banco de dados
 
-PostgreSQL + PostGIS, schema em `db/schema/001…020_*.sql`.
+PostgreSQL + PostGIS, schema em `db/schema/001…021_*.sql`.
 
 | Grupo | Tabelas |
 |---|---|
@@ -93,7 +93,7 @@ PostgreSQL + PostGIS, schema em `db/schema/001…020_*.sql`.
 | CRM | `crm_conexoes` (token cifrado), `sincronizacoes`, `carteira_pendencias` |
 | Prioridade | `prioridade_modelos`, `carteira_prioridade` |
 | Enriquecimento e diagnóstico | `enriquecimento_cache`, `teses_tributarias` (+ `_perguntas`, `_cnaes`) |
-| Usuários e rastreamento | `profiles`, `tracking_equipe`, `tracking_history` |
+| Usuários e rastreamento | `profiles`, `tracking_equipe`, `tracking_history`, `tracking_consentimentos` |
 
 ### Isolamento entre organizações
 
@@ -105,11 +105,21 @@ A carteira é da organização e não existe base global. O isolamento é aplica
 
 Testado em `db/tests/isolation_test.sql` (`make test-db`).
 
+### Rastreamento com consentimento
+
+O administrador liga o rastreamento da organização, mas nada é coletado sem o aceite de cada membro:
+
+1. **App:** o `TrackingGate` mostra a tela de autorização a quem ainda não decidiu e só inicia a coleta com o aceite. Em **Organização → Minha localização** o membro revê ou retira a autorização.
+2. **Banco** (`021_consentimento_rastreamento.sql`): sem aceite a gravação é recusada; o administrador só lê o que foi registrado depois do aceite dado à organização dele; a hora de cada ponto é a do servidor.
+
+Cada decisão fica registrada com data e versão do texto. Testado em `db/tests/isolation_test.sql`.
+
 ## Qualidade e observabilidade
 
 | Item | Ferramenta |
 |---|---|
-| CI | GitHub Actions: formatação, `flutter analyze`, `flutter test` a cada push e PR |
+| CI | GitHub Actions: app (formatação, `flutter analyze`, `flutter test`), backend (`pytest` com cobertura mínima de 75% e imagem Docker), banco (`make test-db`) e SonarCloud |
+| CD | GitHub Actions (`deploy.yml`), disparo manual na `main` |
 | Análise estática e segurança | SonarCloud (projeto `danielfercope_rumo-app`) |
 | Testes | `test/` (Flutter: modelos, providers, serviços e widgets), `backend/tests/` (pytest + respx), `db/tests/` (isolamento) |
 | Erros no app | Firebase Crashlytics (Android/iOS); no Web, `POST /backend/client-errors` |

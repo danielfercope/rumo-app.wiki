@@ -8,7 +8,7 @@
 | **Navegador** (qualquer sistema) | Acesse <https://rumo-app.duckdns.org> |
 | **iOS** | Sem distribuição pública. Use o navegador ou rode pelo Xcode (ver abaixo) |
 
-O app pede a localização só enquanto está aberto. Sem GPS, ele usa uma posição padrão.
+O app pede a localização só enquanto está aberto. Sem GPS, ele usa uma posição padrão. Se a organização ligar o rastreamento, cada membro vê o que será coletado e decide se autoriza; recusar não impede o uso.
 
 ### Acesso para avaliação
 
@@ -27,23 +27,26 @@ A carteira é da organização: uma conta nova só vê as abas **Organização**
 | Contêineres | `docker-compose.backend.yml` + `docker-compose.prod.yml`: Postgres/PostGIS, PostgREST, FastAPI e Caddy. Só as portas 80/443 ficam abertas |
 | Domínio e TLS | `rumo-app.duckdns.org`, com certificado automático do Let's Encrypt pelo Caddy |
 | Segredos | AWS Secrets Manager (`rumo-app/backend-env`, `rumo-app/firebase-service-account`) |
-| Site e APK | Gerados localmente, enviados a um bucket S3 privado (`infra/aws/artifacts-stack.yaml`) e servidos pelo Caddy no mesmo domínio da API |
+| Site e APK | Gerados na pipeline ou localmente, enviados a um bucket S3 privado (`infra/aws/artifacts-stack.yaml`) e servidos pelo Caddy no mesmo domínio da API |
 | Logs | CloudWatch Logs, grupo `/rumo-app/backend` |
 
 ### Publicar uma versão
 
-A EC2 acompanha a branch `main`. Ordem:
+A EC2 acompanha a branch `main`. Ordem: merge na `main` → deploy → migrações novas, se houver, **antes** de publicar o app que depende delas.
+
+**Pela pipeline** (recomendado): **Actions → Deploy → Run workflow**, na `main`, escolhendo `tudo`, `backend`, `web` ou `apk`. O workflow roda o CI inteiro e só então publica.
+
+**Com migração nova**, não use `tudo`: rode `backend` (leva o arquivo para a EC2), aplique a migração e só então rode `web` e `apk`.
+
+**Manualmente** (alternativa):
 
 ```bash
-# 1. merge na main (PR dev → main)
-# 2. backend
 make deploy INSTANCE_ID=<instance-id>
-# 3. frontend (build local → S3 → EC2)
 make deploy-web INSTANCE_ID=<instance-id> ARTIFACTS_BUCKET=<bucket>
 make deploy-apk INSTANCE_ID=<instance-id> ARTIFACTS_BUCKET=<bucket>
 ```
 
-Migrações novas em `db/schema/` não são aplicadas sozinhas num banco existente: aplique à mão (via SSM) antes de ligar o recurso que depende delas. Os scripts de `infra/scripts/` (`enable_carteira_sync.sh`, `isolate_organizations.sh`) fazem isso em etapas, com `DRY_RUN=1` para conferir antes.
+Migrações em `db/schema/` não são aplicadas sozinhas num banco existente, e a pipeline não as aplica. Os scripts de `infra/scripts/` (`enable_carteira_sync.sh`, `isolate_organizations.sh`) cobrem parte delas, com `DRY_RUN=1` para conferir antes; para as demais, o comando está no [README](https://github.com/danielfercope/rumo-app/blob/main/README.md#migrações-em-produção).
 
 ### Provisionar do zero (uma vez)
 
@@ -82,9 +85,11 @@ flutter build apk --release --dart-define-from-file=.env   # exige android/key.p
 
 `.github/workflows/ci.yml` roda a cada push em `main`/`dev` e em todo pull request:
 
-1. formatação (`dart format --set-exit-if-changed`);
-2. análise estática (`flutter analyze`);
-3. testes (`flutter test`);
-4. SonarCloud, com a cobertura dos testes.
+| Job | O que faz |
+|---|---|
+| App | Formatação (`dart format --set-exit-if-changed`), `flutter analyze` e `flutter test` com cobertura |
+| Backend | `pytest` com cobertura mínima de 75% e build da imagem Docker |
+| Banco | `make test-db`: isolamento entre organizações e consentimento do rastreamento |
+| SonarCloud | Análise de `lib/` e `backend/app` com as coberturas |
 
-O deploy em produção é manual (`make deploy*`), a partir da `main`.
+`.github/workflows/deploy.yml` publica em produção, por disparo manual na `main`, depois do CI. Infraestrutura e migrações ficam fora dele. A configuração (secrets e variáveis) está no [README](https://github.com/danielfercope/rumo-app/blob/main/README.md#deploy-e-produção).
