@@ -14,11 +14,10 @@ O app pede a localização só enquanto está aberto. Sem GPS, ele usa uma posi�
 
 A carteira é da organização: uma conta nova só vê as abas **Organização** e **Perfil** até entrar numa organização com CRM conectado. Para ver o app completo:
 
-1. Crie uma conta (e-mail e senha ou Google).
-2. Na aba **Organização**, em **Entrar com um convite**, cole o código da organização de demonstração e toque em **Entrar na organização**.
-3. As abas **Radar** e **Leads** aparecem com a carteira de demonstração.
-
-**Código de convite da organização de demonstração:** _a definir_
+1. Peça o **código de convite da organização de demonstração** ao responsável pelo projeto, pelo contato da [Política de Privacidade](https://github.com/danielfercope/rumo-app/blob/main/POLITICA_DE_PRIVACIDADE.md#8-contato) (seção 8). Por segurança, o código não é publicado.
+2. Crie uma conta (e-mail e senha ou Google).
+3. Na aba **Organização**, em **Entrar com um convite**, cole o código e toque em **Entrar na organização**.
+4. As abas **Radar** e **Leads** aparecem com a carteira de demonstração.
 
 ## Ambiente de produção (AWS, us-east-1)
 
